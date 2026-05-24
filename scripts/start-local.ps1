@@ -1,6 +1,9 @@
 param(
     [string]$EnvFile = (Join-Path (Split-Path -Parent $PSScriptRoot) ".env"),
     [switch]$SkipGoGateway,
+    [switch]$WithFlink,
+    [string]$FlinkComposeFile,
+    [switch]$DockerSpring,
     [switch]$SkipSpring
 )
 
@@ -62,6 +65,7 @@ mvn -pl $Module spring-boot:run
 Import-DotEnv $EnvFile
 
 Set-DefaultEnv "POSTGRES_DB" "agent_platform"
+Set-DefaultEnv "COMPOSE_PROJECT_NAME" "agent-platform"
 Set-DefaultEnv "POSTGRES_HOST_PORT" "5432"
 Set-DefaultEnv "DB_HOST" "localhost"
 Set-DefaultEnv "DB_USER" "postgres"
@@ -76,6 +80,11 @@ Set-DefaultEnv "JWT_SECRET" "change-me-change-me-change-me-change-me"
 Set-DefaultEnv "INTERNAL_TOKEN" "change-me-internal-token"
 Set-DefaultEnv "TRACKING_REPORT_URL" "http://localhost:$env:GATEWAY_HOST_PORT/report"
 Set-DefaultEnv "GO_GATEWAY_DOCKERFILE" "Dockerfile"
+Set-DefaultEnv "GO_GATEWAY_PROJECT" (Join-Path $Root "data-collect-gateway")
+Set-DefaultEnv "FLINK_COMPOSE_FILE" (Join-Path $Root "realtime-compute-engine\docker-compose-flink.yml")
+if ([string]::IsNullOrWhiteSpace($FlinkComposeFile)) {
+    $FlinkComposeFile = $env:FLINK_COMPOSE_FILE
+}
 
 Push-Location $Root
 try {
@@ -94,11 +103,42 @@ try {
         docker compose -f docker-compose-go.yml --profile go-gateway up -d --build kafka kafka-init redis gateway
     }
 
+    if ($WithFlink) {
+        if ([string]::IsNullOrWhiteSpace($FlinkComposeFile)) {
+            Write-Host "WithFlink was specified but FLINK_COMPOSE_FILE is not set. Skipping Flink." -ForegroundColor Yellow
+        } elseif (!(Test-Path $FlinkComposeFile)) {
+            Write-Host "Flink compose file not found: $FlinkComposeFile. Skipping Flink." -ForegroundColor Yellow
+        } else {
+            $FlinkProjectRoot = Split-Path -Parent $FlinkComposeFile
+            $FlinkPom = Join-Path $FlinkProjectRoot "pom.xml"
+            if (Test-Path $FlinkPom) {
+                Write-Host "Building Flink job from $FlinkProjectRoot..."
+                Push-Location $FlinkProjectRoot
+                try {
+                    mvn -q package -DskipTests
+                } finally {
+                    Pop-Location
+                }
+            }
+            Write-Host "Starting Flink services from $FlinkComposeFile using COMPOSE_PROJECT_NAME=$env:COMPOSE_PROJECT_NAME..."
+            if ([string]::IsNullOrWhiteSpace($env:FLINK_COMPOSE_PROFILES)) {
+                docker compose -f $FlinkComposeFile up -d
+            } else {
+                docker compose -f $FlinkComposeFile --profile $env:FLINK_COMPOSE_PROFILES up -d
+            }
+        }
+    }
+
     if (!$SkipSpring) {
-        Start-SpringService "user-service" "user-service"
-        Start-SpringService "agent-service" "agent-service"
-        Start-SpringService "data-query-service" "data-query-service"
-        Start-SpringService "gateway" "gateway"
+        if ($DockerSpring) {
+            Write-Host "Starting Spring services as Docker containers..."
+            docker compose -f docker-compose.yml --profile spring-services up -d --build spring-gateway user-service agent-service data-query-service
+        } else {
+            Start-SpringService "user-service" "user-service"
+            Start-SpringService "agent-service" "agent-service"
+            Start-SpringService "data-query-service" "data-query-service"
+            Start-SpringService "gateway" "gateway"
+        }
     }
 
     Write-Host "Local startup commands submitted." -ForegroundColor Green

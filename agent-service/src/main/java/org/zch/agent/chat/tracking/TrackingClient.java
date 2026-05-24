@@ -29,7 +29,7 @@ public class TrackingClient {
     }
 
     public void reportConversationEvent(String userId, long tokensUsed, String model, long responseTime) {
-        String body = "[{" +
+        String body = "{" +
                 "\"source\":\"" + SOURCE + "\"," +
                 "\"userId\":\"" + escapeJson(userId) + "\"," +
                 "\"eventType\":\"conversation\"," +
@@ -37,7 +37,7 @@ public class TrackingClient {
                 "\"model\":\"" + escapeJson(model) + "\"," +
                 "\"responseTime\":" + Math.max(responseTime, 0) + "," +
                 "\"timestamp\":" + Instant.now().toEpochMilli() +
-                "}]";
+                "}";
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(reportUrl))
                     .timeout(Duration.ofSeconds(1))

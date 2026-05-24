@@ -20,6 +20,102 @@ services:
       - "${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${POSTGRES_DB:-agent_platform}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  spring-gateway:
+    profiles:
+      - spring-services
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: gateway
+    image: spring-cloud-agent-gateway:latest
+    restart: unless-stopped
+    depends_on:
+      - nacos
+    ports:
+      - "${SPRING_GATEWAY_PORT:-8080}:8080"
+    environment:
+      NACOS_SERVER_ADDR: nacos:8848
+      JWT_SECRET: ${JWT_SECRET:-change-me-change-me-change-me-change-me}
+
+  user-service:
+    profiles:
+      - spring-services
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: user-service
+    image: spring-cloud-agent-user-service:latest
+    restart: unless-stopped
+    depends_on:
+      nacos:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${USER_SERVICE_PORT:-8081}:8081"
+    environment:
+      NACOS_SERVER_ADDR: nacos:8848
+      DB_HOST: postgres
+      DB_NAME: ${POSTGRES_DB:-agent_platform}
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      JWT_SECRET: ${JWT_SECRET:-change-me-change-me-change-me-change-me}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-change-me-internal-token}
+      TRACKING_REPORT_URL: http://gateway:8080/report
+
+  agent-service:
+    profiles:
+      - spring-services
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: agent-service
+    image: spring-cloud-agent-agent-service:latest
+    restart: unless-stopped
+    depends_on:
+      nacos:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${AGENT_SERVICE_PORT:-8082}:8082"
+    environment:
+      NACOS_SERVER_ADDR: nacos:8848
+      DB_HOST: postgres
+      DB_NAME: ${POSTGRES_DB:-agent_platform}
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      TRACKING_REPORT_URL: http://gateway:8080/report
+
+  data-query-service:
+    profiles:
+      - spring-services
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: data-query-service
+    image: spring-cloud-agent-data-query-service:latest
+    restart: unless-stopped
+    depends_on:
+      - nacos
+    ports:
+      - "${DATA_QUERY_SERVICE_PORT:-8083}:8083"
+    environment:
+      NACOS_SERVER_ADDR: nacos:8848
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
 
 volumes:
   postgres-data:

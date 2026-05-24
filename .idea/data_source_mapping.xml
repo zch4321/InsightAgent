@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<project version="4">
-  <component name="DataSourcePerFileMappings">
-    <file url="file://$PROJECT_DIR$/agent-service/src/main/java/org/zch/agent/chat/mapper/ConversationMapper.java" value="913ee1a0-ca38-436c-a297-4397a1deeb3b" />
-    <file url="file://$PROJECT_DIR$/agent-service/src/main/resources/db/migration/V1__init_agent_tables.sql" value="913ee1a0-ca38-436c-a297-4397a1deeb3b" />
-  </component>
-</project>

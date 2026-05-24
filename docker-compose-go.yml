@@ -49,7 +49,7 @@ services:
     profiles:
       - go-gateway
     build:
-      context: ${GO_GATEWAY_PROJECT:-../data-collect-gateway}
+      context: ${GO_GATEWAY_PROJECT:-./data-collect-gateway}
       dockerfile: ${GO_GATEWAY_DOCKERFILE:-Dockerfile}
     image: data-collect-gateway-go:latest
     restart: unless-stopped

@@ -1,0 +1,86 @@
+name: agent-platform
+
+services:
+  flink-jobmanager:
+    image: flink:2.0.0-scala_2.12-java17
+    container_name: flink-jobmanager
+    command: jobmanager
+    ports:
+      - "18081:8081"
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        parallelism.default: 1
+        execution.checkpointing.interval: 10s
+    volumes:
+      - ./target:/opt/flink/usrlib
+
+  flink-taskmanager:
+    image: flink:2.0.0-scala_2.12-java17
+    container_name: flink-taskmanager
+    command: taskmanager
+    depends_on:
+      - flink-jobmanager
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        taskmanager.numberOfTaskSlots: 2
+        parallelism.default: 1
+    volumes:
+      - ./target:/opt/flink/usrlib
+
+  flink-job-submitter:
+    image: flink:2.0.0-scala_2.12-java17
+    container_name: flink-job-submitter
+    depends_on:
+      - flink-jobmanager
+      - flink-taskmanager
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-data-collect-events}
+      KAFKA_GROUP_ID: ${KAFKA_GROUP_ID:-live-insight-processor}
+      KAFKA_STARTING_OFFSET: ${KAFKA_STARTING_OFFSET:-latest}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        rest.address: flink-jobmanager
+        rest.port: 8081
+    volumes:
+      - ./target:/opt/flink/usrlib
+    command: >
+      sh -c '
+        set -e;
+        echo "Waiting for Flink JobManager...";
+        attempt=0;
+        until flink list -m flink-jobmanager:8081 >/tmp/flink-list.out 2>&1; do
+          cat /tmp/flink-list.out || true;
+          attempt=$$((attempt + 1));
+          if [ "$$attempt" -ge 60 ]; then
+            echo "Flink JobManager is still unavailable after $$attempt attempts.";
+            exit 1;
+          fi;
+          sleep 3;
+        done;
+        if flink list -m flink-jobmanager:8081 | grep -q "Live Insight Processor"; then
+          echo "Live Insight Processor is already running, skip submit.";
+          exit 0;
+        fi;
+        if [ ! -f /opt/flink/usrlib/live-insight-processor-1.0-SNAPSHOT.jar ]; then
+          echo "Missing job jar: /opt/flink/usrlib/live-insight-processor-1.0-SNAPSHOT.jar";
+          echo "Run mvn clean package before docker compose up.";
+          exit 1;
+        fi;
+        echo "Submitting Live Insight Processor...";
+        flink run -d -m flink-jobmanager:8081 \
+          -c org.zch.RealtimePVJob \
+          /opt/flink/usrlib/live-insight-processor-1.0-SNAPSHOT.jar \
+          --kafka.bootstrap.servers "${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}" \
+          --kafka.topic "${KAFKA_TOPIC:-data-collect-events}" \
+          --kafka.group.id "${KAFKA_GROUP_ID:-live-insight-processor}" \
+          --kafka.starting.offset "${KAFKA_STARTING_OFFSET:-latest}" \
+          --redis.host "${REDIS_HOST:-redis}" \
+          --redis.port "${REDIS_PORT:-6379}";
+        flink list -m flink-jobmanager:8081;
+      '
+

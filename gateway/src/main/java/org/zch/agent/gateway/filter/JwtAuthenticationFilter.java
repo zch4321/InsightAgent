@@ -26,7 +26,11 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
     private static final List<String> PUBLIC_PATHS = List.of(
             "/api/user/register",
             "/api/user/login",
-            "/actuator"
+            "/actuator",
+            "/v3/api-docs",
+            "/swagger-ui",
+            "/swagger-ui.html",
+            "/webjars"
     );
 
     private final SecretKey secretKey;

@@ -3,10 +3,21 @@ target/
 !**/src/main/**/target/
 !**/src/test/**/target/
 .env
+.env.*
+!.env.example
 .kotlin
 *.log
+logs/
+**/logs/
+openapi/
+*.tmp
+*.bak
+*.swp
+*.sqlite
+config.json
 
 ### IntelliJ IDEA ###
+.idea/
 .idea/modules.xml
 .idea/jarRepositories.xml
 .idea/compiler.xml

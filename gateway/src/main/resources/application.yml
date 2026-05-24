@@ -9,22 +9,45 @@ spring:
       discovery:
         server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
     gateway:
-      discovery:
-        locator:
-          enabled: true
-      routes:
-        - id: user-service
-          uri: lb://user-service
-          predicates:
-            - Path=/api/user/**
-        - id: agent-service
-          uri: lb://agent-service
-          predicates:
-            - Path=/api/agent/**
-        - id: data-query-service
-          uri: lb://data-query-service
-          predicates:
-            - Path=/api/data/**
+      server:
+        webflux:
+          discovery:
+            locator:
+              enabled: true
+          routes:
+            - id: user-service-openapi
+              uri: lb://user-service
+              predicates:
+                - Path=/v3/api-docs/user-service
+              filters:
+                - RewritePath=/v3/api-docs/user-service,/v3/api-docs
+                - PreserveHostHeader
+            - id: agent-service-openapi
+              uri: lb://agent-service
+              predicates:
+                - Path=/v3/api-docs/agent-service
+              filters:
+                - RewritePath=/v3/api-docs/agent-service,/v3/api-docs
+                - PreserveHostHeader
+            - id: data-query-service-openapi
+              uri: lb://data-query-service
+              predicates:
+                - Path=/v3/api-docs/data-query-service
+              filters:
+                - RewritePath=/v3/api-docs/data-query-service,/v3/api-docs
+                - PreserveHostHeader
+            - id: user-service
+              uri: lb://user-service
+              predicates:
+                - Path=/api/user/**
+            - id: agent-service
+              uri: lb://agent-service
+              predicates:
+                - Path=/api/agent/**
+            - id: data-query-service
+              uri: lb://data-query-service
+              predicates:
+                - Path=/api/data/**
 
 app:
   jwt:
@@ -35,3 +58,14 @@ management:
     web:
       exposure:
         include: health,info,gateway
+
+springdoc:
+  swagger-ui:
+    urls:
+      - name: user-service
+        url: /v3/api-docs/user-service
+      - name: agent-service
+        url: /v3/api-docs/agent-service
+      - name: data-query-service
+        url: /v3/api-docs/data-query-service
+    urls-primary-name: user-service

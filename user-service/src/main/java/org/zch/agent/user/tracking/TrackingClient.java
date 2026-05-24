@@ -29,12 +29,12 @@ public class TrackingClient {
     }
 
     public void reportUserEvent(String userId, String eventType) {
-        String body = "[{" +
+        String body = "{" +
                 "\"source\":\"" + SOURCE + "\"," +
                 "\"userId\":\"" + escapeJson(userId) + "\"," +
                 "\"eventType\":\"" + escapeJson(eventType) + "\"," +
                 "\"timestamp\":" + Instant.now().toEpochMilli() +
-                "}]";
+                "}";
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(reportUrl))
                     .timeout(Duration.ofSeconds(1))
