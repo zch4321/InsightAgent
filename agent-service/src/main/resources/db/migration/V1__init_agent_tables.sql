@@ -1,3 +1,4 @@
+drop table if exists conversation cascade;
 create table conversation
 (
     id       varchar(255) primary key,

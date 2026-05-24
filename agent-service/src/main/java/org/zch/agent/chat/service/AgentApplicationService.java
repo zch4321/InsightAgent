@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.zch.agent.chat.domain.Conversation;
 
 
+import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -42,10 +43,24 @@ public class AgentApplicationService {
                 .build();
         Conversation conversation = conversationService.getConversation(conversationId)
                 .orElseGet(() -> conversationService.createConversation(conversationId, userId));
-        List<ChatMessage> messages = conversation.messages();
-        messages.add(UserMessage.from(userMessage));
-        ChatResponse response = chatModel.chat(messages);
+        List<ChatMessage> messages = conversation.getMessages();
+        if (messages == null) {
+            messages = new ArrayList<>();
+            conversation.setMessages(messages);
+        }
+
+        ChatMessage userChatMessage = UserMessage.from(userMessage);
+        List<ChatMessage> requestMessages = new ArrayList<>(messages);
+        requestMessages.add(userChatMessage);
+
+        log.info("Calling model for conversationId={}, historyMessageCount={}, requestMessageCount={}",
+                conversationId,
+                messages.size(),
+                requestMessages.size());
+
+        ChatResponse response = chatModel.chat(requestMessages);
+        messages.add(userChatMessage);
         messages.add(response.aiMessage());
-        return messages;
+        return conversationService.saveConversation(conversation).getMessages();
     }
 }
