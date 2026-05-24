@@ -1,50 +1,65 @@
 package org.zch.agent.chat.controller;
 
+import dev.langchain4j.data.message.ChatMessage;
 import jakarta.validation.Valid;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
-import org.zch.agent.chat.dto.ChatRequest;
-import org.zch.agent.chat.dto.ChatResponse;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.*;
+import org.zch.agent.chat.domain.Conversation;
+import org.zch.agent.chat.dto.ConversationRequest;
 import org.zch.agent.chat.dto.ConversationResponse;
 import org.zch.agent.chat.service.AgentApplicationService;
+import org.zch.agent.chat.service.ConversationService;
 import org.zch.agent.common.api.ApiResponse;
 import org.zch.agent.common.security.SecurityHeaders;
 
+import java.time.Instant;
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/agent")
 public class AgentController {
-
+    private final ConversationService conversationService;
     private final AgentApplicationService agentApplicationService;
 
-    public AgentController(AgentApplicationService agentApplicationService) {
+    @Autowired
+    public AgentController(
+            AgentApplicationService agentApplicationService,
+            ConversationService conversationService
+    ) {
         this.agentApplicationService = agentApplicationService;
+        this.conversationService = conversationService;
     }
 
+    //
     @PostMapping("/chat")
-    public ApiResponse<ChatResponse> chat(
+    public ApiResponse<ConversationResponse> chat(
             @RequestHeader(SecurityHeaders.USER_ID) String userId,
-            @Valid @RequestBody ChatRequest request
+            @Valid @RequestBody ConversationRequest request
     ) {
-        return ApiResponse.ok(agentApplicationService.chat(userId, request));
+        List<ChatMessage> messages = agentApplicationService.chat(
+                request.userId(),
+                request.conversationId(),
+                request.message(),
+                request.apiKey()
+        );
+        ConversationResponse response = new ConversationResponse(
+                request.conversationId(),
+                Instant.now(),
+                messages
+        );
+        return ApiResponse.ok(response);
     }
 
-    @GetMapping("/history")
-    public ApiResponse<List<ConversationResponse>> history(@RequestHeader(SecurityHeaders.USER_ID) String userId) {
-        return ApiResponse.ok(agentApplicationService.history(userId));
+    @GetMapping("/conversation")
+    public ApiResponse<List<Conversation>> listConversations(@RequestHeader(SecurityHeaders.USER_ID) String userId) {
+        return ApiResponse.ok(conversationService.listConversation(userId));
     }
 
-    @GetMapping("/conversation/{conversationId}")
-    public ApiResponse<ConversationResponse> conversation(
-            @RequestHeader(SecurityHeaders.USER_ID) String userId,
-            @PathVariable String conversationId
-    ) {
-        return ApiResponse.ok(agentApplicationService.conversation(userId, conversationId));
-    }
+//    @GetMapping("/conversation/{conversationId}")
+//    public ApiResponse<ConversationResponse> conversation(
+//            @RequestHeader(SecurityHeaders.USER_ID) String userId,
+//            @PathVariable String conversationId
+//    ) {
+//        return ApiResponse.ok(agentApplicationService.conversation(userId, conversationId));
+//    }
 }

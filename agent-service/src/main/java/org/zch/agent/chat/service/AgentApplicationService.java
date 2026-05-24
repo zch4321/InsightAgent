@@ -1,64 +1,51 @@
 package org.zch.agent.chat.service;
 
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.openai.OpenAiChatModel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.zch.agent.chat.dto.ChatRequest;
-import org.zch.agent.chat.dto.ChatResponse;
-import org.zch.agent.chat.dto.ConversationResponse;
-import org.zch.agent.chat.dto.MessageResponse;
+import org.zch.agent.chat.domain.Conversation;
 
-import java.time.Instant;
-import java.util.ArrayList;
+
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class AgentApplicationService {
 
     private static final Logger log = LoggerFactory.getLogger(AgentApplicationService.class);
-    private static final String MOCK_MODEL = "mock-deepseek-v4-flash";
+    private static final String MODEL_NAME = "deepseek-v4-flash";
+    private final ConversationService conversationService;
 
-    private final Map<String, List<MessageResponse>> messagesByConversation = new ConcurrentHashMap<>();
-    private final Map<String, List<String>> conversationsByUser = new ConcurrentHashMap<>();
-
-    public ChatResponse chat(String userId, ChatRequest request) {
-        long startedAt = System.currentTimeMillis();
-        String conversationId = request.conversationId() == null || request.conversationId().isBlank()
-                ? UUID.randomUUID().toString()
-                : request.conversationId();
-        String userMessageId = UUID.randomUUID().toString();
-        String assistantMessageId = UUID.randomUUID().toString();
-        Instant now = Instant.now();
-        String reply = "MVP mock reply: " + request.message();
-        long tokensUsed = estimateTokens(request.message()) + estimateTokens(reply);
-
-        List<MessageResponse> messages = messagesByConversation.computeIfAbsent(conversationId, key -> new ArrayList<>());
-        messages.add(new MessageResponse(userMessageId, "user", request.message(), now));
-        messages.add(new MessageResponse(assistantMessageId, "assistant", reply, Instant.now()));
-        conversationsByUser.computeIfAbsent(userId, key -> new ArrayList<>()).add(conversationId);
-
-        log.info("tracking conversation event userId={} conversationId={} tokensUsed={} responseTime={}ms",
-                userId, conversationId, tokensUsed, System.currentTimeMillis() - startedAt);
-        return new ChatResponse(conversationId, assistantMessageId, reply, tokensUsed, MOCK_MODEL);
+    @Autowired
+    public AgentApplicationService(
+            ConversationService conversationService
+    ) {
+        this.conversationService = conversationService;
     }
 
-    public List<ConversationResponse> history(String userId) {
-        return conversationsByUser.getOrDefault(userId, List.of()).stream()
-                .distinct()
-                .map(conversationId -> conversation(userId, conversationId))
-                .toList();
-    }
-
-    public ConversationResponse conversation(String userId, String conversationId) {
-        List<MessageResponse> messages = List.copyOf(messagesByConversation.getOrDefault(conversationId, List.of()));
-        Instant updatedAt = messages.isEmpty() ? Instant.EPOCH : messages.get(messages.size() - 1).createdAt();
-        return new ConversationResponse(conversationId, updatedAt, messages);
-    }
-
-    private long estimateTokens(String text) {
-        return Math.max(1, text.length() / 4);
+    public List<ChatMessage> chat(
+            String userId,
+            String conversationId,
+            String userMessage,
+            String apikey
+    ) {
+        ChatModel chatModel = OpenAiChatModel
+                .builder()
+                .modelName(MODEL_NAME)
+                .apiKey(apikey)
+                .baseUrl("https://api.deepseek.com")
+                .build();
+        Conversation conversation = conversationService.getConversation(conversationId)
+                .orElseGet(() -> conversationService.createConversation(conversationId, userId));
+        List<ChatMessage> messages = conversation.messages();
+        messages.add(UserMessage.from(userMessage));
+        ChatResponse response = chatModel.chat(messages);
+        messages.add(response.aiMessage());
+        return messages;
     }
 }
