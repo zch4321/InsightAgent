@@ -45,8 +45,9 @@ public class UserController {
     @PutMapping("/usage")
     public ApiResponse<ProfileResponse> updateUsage(
             @RequestHeader(SecurityHeaders.USER_ID) String userId,
+            @RequestHeader(value = SecurityHeaders.INTERNAL_TOKEN, required = false) String internalToken,
             @Valid @RequestBody UsageUpdateRequest request
     ) {
-        return ApiResponse.ok(userApplicationService.updateUsage(userId, request));
+        return ApiResponse.ok(userApplicationService.updateUsage(userId, internalToken, request));
     }
 }

@@ -6,11 +6,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.zch.agent.common.api.ApiResponse;
 import org.zch.agent.data.dto.ActiveUsersResponse;
-import org.zch.agent.data.dto.MetricPointResponse;
 import org.zch.agent.data.dto.MetricValueResponse;
+import org.zch.agent.data.dto.TrendsResponse;
 import org.zch.agent.data.service.RealtimeMetricService;
-
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/data")
@@ -43,7 +41,7 @@ public class RealtimeDataController {
     }
 
     @GetMapping("/trends")
-    public ApiResponse<List<MetricPointResponse>> trends(
+    public ApiResponse<TrendsResponse> trends(
             @RequestParam(defaultValue = "conversation") String type,
             @RequestParam(defaultValue = "30m") String range
     ) {

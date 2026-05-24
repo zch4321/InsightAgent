@@ -1,4 +1,4 @@
 package org.zch.agent.data.dto;
 
-public record MetricPointResponse(String windowEnd, long value) {
+public record MetricPointResponse(long windowEnd, long value) {
 }

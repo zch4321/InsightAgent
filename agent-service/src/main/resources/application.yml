@@ -23,6 +23,10 @@ management:
       exposure:
         include: health,info
 
+app:
+  tracking:
+    report-url: ${TRACKING_REPORT_URL:http://localhost:18080/report}
+
 langchain4j:
   open-ai:
     chat-model:

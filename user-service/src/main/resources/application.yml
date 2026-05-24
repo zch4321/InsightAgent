@@ -8,10 +8,20 @@ spring:
     nacos:
       discovery:
         server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:5432/agent_platform
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+  sql:
+    init:
+      mode: always
 
 app:
   jwt:
     secret: ${JWT_SECRET:change-me-change-me-change-me-change-me}
+  internal-token: ${INTERNAL_TOKEN:change-me-internal-token}
+  tracking:
+    report-url: ${TRACKING_REPORT_URL:http://localhost:18080/report}
 
 management:
   endpoints:

@@ -2,5 +2,5 @@ package org.zch.agent.data.dto;
 
 import java.util.List;
 
-public record ActiveUsersResponse(List<String> users) {
+public record ActiveUsersResponse(long windowEnd, List<String> users) {
 }
