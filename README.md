@@ -64,7 +64,7 @@ LLM 应用上线以后，除了对话本身，还需要回答几个很实际的�
 | 模块 | 说明 | 主要技术 |
 | --- | --- | --- |
 | `gateway` | 统一入口，负责路由转发、JWT 校验，并把用户信息透传给下游服务 | Spring Cloud Gateway WebFlux、Nacos、JJWT |
-| `user-service` | 用户注册、登录、JWT 签发、用户信息查询、Token 配额更新 | Spring Boot、Spring Security、MyBatis、PostgreSQL |
+| `user-service` | 用户注册、登录、JWT 签发、用户信息查询、Token 配额更新 | Spring Boot、JJWT、BCrypt、MyBatis、PostgreSQL |
 | `agent-service` | 调用 DeepSeek 兼容 OpenAI 接口完成多轮对话，保存会话历史，并上报对话埋点 | Spring Boot、LangChain4j、MyBatis、Redis、PostgreSQL |
 | `data-collect-gateway` | 独立 Go 服务，接收业务埋点，校验后进入内存队列，并按批次写入 Kafka | Go、Gin、kafka-go |
 | `realtime-compute-engine` | 消费 Kafka 埋点流，按事件时间做窗口计算，将 PV、Token、活跃用户写入 Redis | Apache Flink、Kafka Connector、Redis Sink |
@@ -83,7 +83,7 @@ LLM 应用上线以后，除了对话本身，还需要回答几个很实际的�
 - Spring Cloud Alibaba 2025.1.0.0
 - Spring Cloud Gateway WebFlux
 - Nacos Discovery
-- Spring Security、JJWT
+- JJWT、BCrypt 密码哈希
 - MyBatis、PostgreSQL
 - Redis Cache / Redis 查询
 - springdoc-openapi
