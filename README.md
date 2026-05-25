@@ -1,142 +1,296 @@
-# 智能对话分析与实时数据洞察平台 - 微服务父工程
+# 智能对话分析与实时数据洞察平台
 
-当前目录是 Spring Cloud 微服务集群父工程，已经拆分为以下模块：
+这是一个围绕 LLM 对话场景做的微服务项目：一边提供用户注册、登录、多轮对话和历史会话管理，一边把对话过程中的埋点事件接入 Kafka，通过 Flink 实时计算 PV、Token 消耗、活跃用户等指标，最后写入 Redis 供数据查询服务读取。
 
-- `common`：公共响应、Header 常量、埋点事件模型。
-- `gateway`：统一入口，负责 JWT 校验和服务路由。
-- `user-service`：用户注册、登录、Profile、用量更新的 MVP 实现。
-- `agent-service`：对话接口、历史接口的 MVP mock 实现。
-- `data-query-service`：实时指标查询接口，从 Redis 读取 Flink 约定写入的键。
-- `data-collect-gateway`：Go 数据采集网关，接收埋点并写入 Kafka。
-- `realtime-compute-engine`：Flink 实时计算作业，从 Kafka 消费事件并写入 Redis 指标。
+项目重点不只是“调一个大模型接口”，而是把对话服务、用户体系、数据采集、实时计算和指标查询串成一条完整链路，比较适合作为后端 / 微服务 / 实时数据方向的简历项目。
 
-## 开源发布说明
+## 项目解决的问题
 
-本仓库已经按简历项目演示方式整合 Spring Cloud 微服务、Go 数据采集网关和 Flink 实时计算作业，可以通过脚本启动完整链路。详细发布检查清单见 `docs/OPEN_SOURCE_RELEASE.md`。
+LLM 应用上线以后，除了对话本身，还需要回答几个很实际的问题：
 
-发布到 GitHub 前请先选择并添加 `LICENSE` 文件。公开仓库不等于法律意义上的开源，许可证需要由项目所有者最终决定。
+- 今天有多少次对话？哪些用户比较活跃？
+- 每分钟 Token 消耗是多少，成本是否异常？
+- 对话接口、用户服务和数据看板之间如何解耦？
+- 埋点上报不能影响正常业务请求，应该怎么接？
 
-贡献说明见 `CONTRIBUTING.md`，安全报告和密钥管理说明见 `SECURITY.md`。
+这个项目的设计思路是：业务服务只负责产生事件，Go 网关负责高并发接入，Kafka 做削峰和解耦，Flink 做实时聚合，Redis 存放可快速查询的窗口结果。
 
-## 本地启动与 Compose 组织
+## 总体架构
 
-本项目保留多个 Compose 文件，但只通过脚本统一启动：
+```text
+						 ┌──────────────────────┐
+						 │  Spring Cloud Gateway │
+						 │  路由 / JWT 鉴权       │
+						 └──────────┬───────────┘
+									│
+		  ┌─────────────────────────┼─────────────────────────┐
+		  │                         │                         │
+		  ▼                         ▼                         ▼
+┌──────────────────┐      ┌──────────────────┐      ┌────────────────────┐
+│  user-service    │      │  agent-service   │      │ data-query-service │
+│  注册 / 登录 / JWT│      │  LLM 对话 / 历史 │      │ Redis 指标查询      │
+│  用户配额管理     │      │  会话缓存 / 埋点 │      │ 实时趋势接口        │
+└────────┬─────────┘      └────────┬─────────┘      └─────────▲──────────┘
+		 │                         │                          │
+		 │ 业务埋点                 │ 业务埋点                  │ 读取聚合结果
+		 └──────────────┬──────────┘                          │
+						▼                                     │
+			  ┌──────────────────┐                            │
+			  │ Go 采集网关       │                            │
+			  │ Gin / 内存队列    │                            │
+			  │ 批量写入 Kafka    │                            │
+			  └────────┬─────────┘                            │
+					   ▼                                      │
+			  ┌──────────────────┐                            │
+			  │ Kafka 4.2 KRaft  │                            │
+			  │ data-collect-events                          │
+			  └────────┬─────────┘                            │
+					   ▼                                      │
+			  ┌──────────────────┐                            │
+			  │ Flink 实时计算    │                            │
+			  │ 窗口聚合 / 水印   │                            │
+			  └────────┬─────────┘                            │
+					   ▼                                      │
+			  ┌──────────────────┐                            │
+			  │ Redis 7          │◄───────────────────────────┘
+			  │ realtime:* 指标   │
+			  └──────────────────┘
 
-| 文件 | 职责 | 是否必须 |
-|------|------|----------|
-| `docker-compose.yml` | Spring Cloud 基础设施：Nacos、PostgreSQL | 是 |
-| `docker-compose-go.yml` | 数据采集链路基础设施：Kafka、Redis、可选 Go 采集网关 | 是 |
-| `docker-compose-flink.yml` | Flink 集群/作业，通常在 Flink 项目里 | 可选 |
+所有 Spring 服务通过 Nacos 注册发现；用户、会话等业务数据落 PostgreSQL。
+```
 
-不要把所有服务硬塞进一个 Compose 文件；按职责拆分，使用同一个 `COMPOSE_PROJECT_NAME` 和 `scripts/start-local.ps1` 统一编排即可。这样既能单独重启 Kafka/Flink，也能避免端口、网络、环境变量散落到多个地方。
+## 模块说明
+
+| 模块 | 说明 | 主要技术 |
+| --- | --- | --- |
+| `gateway` | 统一入口，负责路由转发、JWT 校验，并把用户信息透传给下游服务 | Spring Cloud Gateway WebFlux、Nacos、JJWT |
+| `user-service` | 用户注册、登录、JWT 签发、用户信息查询、Token 配额更新 | Spring Boot、Spring Security、MyBatis、PostgreSQL |
+| `agent-service` | 调用 DeepSeek 兼容 OpenAI 接口完成多轮对话，保存会话历史，并上报对话埋点 | Spring Boot、LangChain4j、MyBatis、Redis、PostgreSQL |
+| `data-collect-gateway` | 独立 Go 服务，接收业务埋点，校验后进入内存队列，并按批次写入 Kafka | Go、Gin、kafka-go |
+| `realtime-compute-engine` | 消费 Kafka 埋点流，按事件时间做窗口计算，将 PV、Token、活跃用户写入 Redis | Apache Flink、Kafka Connector、Redis Sink |
+| `data-query-service` | 面向数据大屏的查询服务，从 Redis 读取实时指标并封装成接口 | Spring Boot、Redis、Nacos |
+| `common` | 公共响应结构、埋点事件模型、安全 Header 常量 | Java 21 |
+
+> 当前仓库以后端服务和实时数据链路为主，`frontend` 目录还没有放入前端实现；后端已经预留了用户端和管理端需要的接口。
+
+## 技术栈
+
+### 后端微服务
+
+- Java 21
+- Spring Boot 4.0.2
+- Spring Cloud 2025.1.1
+- Spring Cloud Alibaba 2025.1.0.0
+- Spring Cloud Gateway WebFlux
+- Nacos Discovery
+- Spring Security、JJWT
+- MyBatis、PostgreSQL
+- Redis Cache / Redis 查询
+- springdoc-openapi
+
+### LLM 与对话能力
+
+- LangChain4j 1.3.0
+- DeepSeek OpenAI-compatible API
+- 多轮会话上下文保存
+- 会话历史 Redis 缓存 + PostgreSQL 持久化
+- 对话完成后异步上报 `conversation` 埋点事件
+
+### 数据采集与实时计算
+
+- Go 1.25、Gin
+- segmentio/kafka-go
+- Apache Kafka 4.2.0（KRaft 单节点开发环境）
+- Apache Flink 2.0.0
+- 事件时间、水印、滚动窗口
+- Redis 7 存储实时窗口结果
+
+### 本地环境与部署
+
+- Docker Compose 管理 Nacos、PostgreSQL、Kafka、Redis、Go 采集网关
+- PowerShell 脚本一键拉起本地开发环境
+- Spring 服务既可以本地 Maven 启动，也可以通过 Docker profile 启动
+
+## 核心链路
+
+### 1. 登录鉴权链路
+
+1. 用户调用 `user-service` 注册或登录。
+2. `user-service` 使用 BCrypt 存储密码哈希，登录成功后签发 JWT。
+3. 请求进入 `gateway` 后，网关校验 JWT，并把 `X-User-Id`、`X-Username` 透传到下游服务。
+4. 下游服务不再重复解析 Token，直接基于网关透传的用户信息处理业务。
+
+### 2. 对话链路
+
+1. 客户端调用 `/api/agent/chat`，请求经过 `gateway` 转发到 `agent-service`。
+2. `agent-service` 根据 `conversationId` 读取历史消息，没有会话则创建新会话。
+3. 通过 LangChain4j 调用 DeepSeek 模型，得到回复后更新会话消息。
+4. 会话数据写入 PostgreSQL，并通过 Redis 缓存降低历史查询压力。
+5. 对话结束后上报 `conversation` 埋点，包含用户、模型、耗时和 Token 消耗。
+
+### 3. 实时指标链路
+
+1. `user-service` 和 `agent-service` 将注册、登录、对话事件上报到 Go 采集网关。
+2. Go 网关做 JSON 校验和字段清洗，写入内存队列；队列满时返回 `503`，避免拖垮服务本身。
+3. 批处理器按 `1000 条` 或 `200ms` 触发一次 Kafka 写入。
+4. Flink 消费 `data-collect-events`，只对 `conversation` 事件计算实时指标。
+5. 计算结果写入 Redis，例如：
+   - `realtime:pv:{windowEnd}`
+   - `realtime:tokens:{windowEnd}`
+   - `realtime:active-users:{windowEnd}`
+6. `data-query-service` 从 Redis 读取最近窗口，提供给后续管理端大屏使用。
+
+## 已实现接口概览
+
+### 用户服务
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `POST` | `/api/user/register` | 用户注册 |
+| `POST` | `/api/user/login` | 登录并返回 JWT |
+| `GET` | `/api/user/profile` | 获取当前用户信息 |
+| `PUT` | `/api/user/usage` | 内部接口，更新用户 Token 使用量 |
+
+### Agent 服务
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `POST` | `/api/agent/chat` | 发起一轮对话 |
+| `GET` | `/api/agent/conversation` | 查询当前用户会话列表 |
+
+### 数据查询服务
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/data/realtime/pv` | 当前窗口对话量 |
+| `GET` | `/api/data/realtime/uv` | 当前窗口活跃用户数 |
+| `GET` | `/api/data/realtime/tokens` | 当前窗口 Token 消耗 |
+| `GET` | `/api/data/realtime/active-users` | 最近窗口活跃用户列表 |
+| `GET` | `/api/data/trends?type=conversation&range=30m` | 趋势数据 |
+
+### Go 采集网关
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `POST` | `/report` | 上报一条埋点事件 |
+| `GET` | `/health` | 健康检查 |
+| `GET` | `/stats` | 查看接收、入队、Kafka 写入等运行统计 |
+
+## 本地运行
+
+### 环境要求
+
+- JDK 21
+- Maven 3.9+
+- Go 1.25+
+- Docker / Docker Compose
+- Windows PowerShell 5.1+（仓库脚本按 PowerShell 编写）
+
+### 1. 准备配置
 
 ```powershell
 Copy-Item .env.example .env
+```
+
+如果端口没有冲突，默认配置可以直接使用。常用端口如下：
+
+| 组件 | 默认端口 |
+| --- | --- |
+| Spring Cloud Gateway | `8080` |
+| user-service | `8081` |
+| agent-service | `8082` |
+| data-query-service | `8083` |
+| Go 采集网关 | `18080` |
+| Nacos | `8848` |
+| Kafka | `9092` |
+| Redis | `6379` |
+| PostgreSQL | `5432` |
+
+### 2. 启动基础环境和 Spring 服务
+
+```powershell
 .\scripts\start-local.ps1
 ```
 
-端口约定：Spring Cloud Gateway 使用 `8080`，Go 数据采集网关宿主机端口使用 `18080`，Redis 由 `docker-compose-go.yml` 提供并监听 `6379`。
+这个脚本会启动 Nacos、PostgreSQL、Kafka、Redis、Go 采集网关，并在新的 PowerShell 窗口里分别启动 Spring 服务。
 
-## OpenAPI 文档
-
-业务服务会各自生成 OpenAPI JSON，外部统一通过 Spring Cloud Gateway 的 `8080` 端口访问：
-
-| 服务 | OpenAPI JSON |
-|------|--------------|
-| `user-service` | `http://localhost:8080/v3/api-docs/user-service` |
-| `agent-service` | `http://localhost:8080/v3/api-docs/agent-service` |
-| `data-query-service` | `http://localhost:8080/v3/api-docs/data-query-service` |
-
-聚合 Swagger UI：`http://localhost:8080/swagger-ui.html`。
-
-如果需要导出文件，可以在服务启动后执行：
+如果只想启动中间件，不启动 Spring 服务：
 
 ```powershell
-New-Item -ItemType Directory -Force .\openapi | Out-Null
-Invoke-WebRequest http://localhost:8080/v3/api-docs/user-service -OutFile .\openapi\user-service.openapi.json
-Invoke-WebRequest http://localhost:8080/v3/api-docs/agent-service -OutFile .\openapi\agent-service.openapi.json
-Invoke-WebRequest http://localhost:8080/v3/api-docs/data-query-service -OutFile .\openapi\data-query-service.openapi.json
+.\scripts\start-local.ps1 -SkipSpring
 ```
 
-Go 采集网关默认使用仓库内 `data-collect-gateway`：
-
-```dotenv
-GO_GATEWAY_PROJECT=./data-collect-gateway
-```
-
-Flink 默认使用仓库内 `realtime-compute-engine/docker-compose-flink.yml`：
-
-```dotenv
-FLINK_COMPOSE_FILE=./realtime-compute-engine/docker-compose-flink.yml
-```
-
-启动全链路：
-
-```powershell
-.\scripts\start-local.ps1 -WithFlink
-```
-
-默认情况下，脚本用 `mvn spring-boot:run` 在独立 PowerShell 窗口启动 Spring 微服务，适合本地开发和调试。如果需要完整 Docker 演示部署，可以改用容器启动 Spring 微服务：
+如果希望 Spring 服务也以 Docker 容器方式启动：
 
 ```powershell
 .\scripts\start-local.ps1 -DockerSpring
 ```
 
-完整链路且 Spring 微服务也容器化：
+### 3. 可选：启动 Flink 环境
 
 ```powershell
-.\scripts\start-local.ps1 -WithFlink -DockerSpring
+.\scripts\start-local.ps1 -WithFlink
 ```
 
-脚本在 `-WithFlink` 模式下会先执行 `realtime-compute-engine` 的 Maven package，生成 Flink job jar，然后再启动 Flink JobManager、TaskManager 和 job submitter。
+Flink 工程位于 `realtime-compute-engine`，也可以单独构建：
 
-Spring 微服务镜像由根目录 `Dockerfile` 构建，通过 `docker-compose.yml` 的 `spring-services` profile 启动。容器内服务使用 Docker 网络服务名互联，例如 `postgres:5432`、`redis:6379`、`nacos:8848`、Go 采集网关 `gateway:8080`。
+```powershell
+Set-Location .\realtime-compute-engine
+mvn package -DskipTests
+```
 
-停止 Docker 服务：
+### 4. 停止本地环境
+
+```powershell
+.\scripts\stop-local.ps1
+```
+
+如果启动时带了 Flink：
 
 ```powershell
 .\scripts\stop-local.ps1 -WithFlink
 ```
 
-`scripts/start-local.ps1` 会读取 `.env`，启动 Nacos、PostgreSQL、Kafka、Redis、Go 采集网关，并在传入 `-WithFlink` 时继续启动 Flink Compose。所有 Compose 默认使用 `COMPOSE_PROJECT_NAME=agent-platform`，从而复用同一个 Docker 网络。
+## 简单验证
 
-## 数据库初始化
-
-PostgreSQL 容器只负责创建数据库实例，库名来自 `.env` / `docker-compose.yml` 中的 `POSTGRES_DB`，默认是 `agent_platform`。业务表由 Spring 服务启动时初始化：
-
-| 服务 | 初始化方式 | 脚本 |
-|------|------------|------|
-| `user-service` | Spring SQL init，服务启动时执行 `schema.sql` | `user-service/src/main/resources/schema.sql` |
-| `agent-service` | Flyway migration，服务启动时执行版本化脚本 | `agent-service/src/main/resources/db/migration/V1__init_agent_tables.sql` |
-
-注意：PostgreSQL 使用 Docker volume `postgres-data` 持久化。`POSTGRES_DB` 只在首次创建 volume 时生效；如果要重建空库，需要执行 `./scripts/stop-local.ps1 -WithVolumes` 或手动删除对应 volume。
-
-## 当前埋点上报
-
-Spring 服务通过环境变量 `TRACKING_REPORT_URL` 指定 Go 采集网关上报地址，默认是 `http://localhost:18080/report`。
-
-已上报事件：
-
-| 服务 | 触发时机 | eventType | 主要字段 |
-|------|----------|-----------|----------|
-| `user-service` | 注册成功后 | `user_register` | `source`, `userId`, `eventType`, `timestamp` |
-| `user-service` | 登录成功后 | `user_login` | `source`, `userId`, `eventType`, `timestamp` |
-| `agent-service` | 每次对话结束，成功或异常都会尝试上报 | `conversation` | `source`, `userId`, `eventType`, `tokensUsed`, `model`, `responseTime`, `timestamp` |
-
-上报方式：Java 业务服务使用 JDK `HttpClient#sendAsync` 非阻塞发送单个 JSON 对象到 `/report`；发送失败只记录 warn 日志，不阻塞注册、登录或对话主流程。
-
-## 建议启动顺序
+检查 Go 采集网关：
 
 ```powershell
-mvn -pl user-service spring-boot:run
-mvn -pl agent-service spring-boot:run
-mvn -pl data-query-service spring-boot:run
-mvn -pl gateway spring-boot:run
+Invoke-RestMethod -Method Get -Uri http://localhost:18080/health | ConvertTo-Json
+Invoke-RestMethod -Method Get -Uri http://localhost:18080/stats | ConvertTo-Json
 ```
 
-## 下一步实现重点
+上报一条对话埋点：
 
-1. 接入 Feign，让 `agent-service` 对话完成后调用 `user-service` 更新 Token 用量。
-2. 补齐 Go 采集网关、Kafka、Flink、Redis 的端到端验证脚本。
-3. 将 `agent-service` 的 LLM 调用配置外部化，并完善异常返回。
-4. 增加前端用户端和管理端页面。
+```powershell
+Invoke-RestMethod -Method Post -Uri http://localhost:18080/report -ContentType 'application/json' -Body '{"source":"agent-service","userId":"u1","eventType":"conversation","tokensUsed":150,"model":"deepseek-v4-flash","responseTime":860,"timestamp":1710000000000}'
+```
+
+构建后端父工程：
+
+```powershell
+mvn clean package -DskipTests
+```
+
+## 当前进度
+
+- Spring Cloud 父工程和核心服务模块已搭好。
+- `gateway` 已实现基于 JWT 的全局鉴权和服务路由。
+- `user-service` 已接入 PostgreSQL，支持注册、登录、用户信息和用量更新。
+- `agent-service` 已接入 LangChain4j + DeepSeek，支持多轮会话保存和埋点上报。
+- `data-collect-gateway` 已实现容器化、健康检查、运行统计、内存队列和批量写 Kafka。
+- `realtime-compute-engine` 已实现 Kafka 到 Redis 的基础实时计算链路。
+- `data-query-service` 已按 Redis 指标 key 规范提供查询接口。
+- 前端页面还未纳入当前仓库，后续可以基于现有接口补用户端聊天页和管理端数据大屏。
+
+## 可以继续完善的方向
+
+- `agent-service` 对话完成后联动 `user-service` 扣减 Token 配额。
+- 增加 SSE / WebSocket 流式输出。
+- 补齐端到端集成测试：登录、对话、埋点、Kafka、Flink、Redis、查询接口。
+- 增加管理端大屏页面，接入 `/api/data/**` 指标接口。
+- Flink 增加异常对话检测，例如短时间高频请求告警。
+
+## 简历描述参考
+
+> 智能对话分析与实时数据洞察平台：基于 Spring Cloud、Go、Kafka、Flink 和 Redis 构建的 LLM 对话微服务项目。负责设计并实现网关鉴权、用户服务、Agent 对话服务、Go 埋点采集网关和实时指标计算链路；通过 Kafka 解耦业务请求与数据处理，通过 Flink 窗口聚合生成对话量、Token 消耗、活跃用户等实时指标，并由 data-query-service 提供给数据大屏查询。
